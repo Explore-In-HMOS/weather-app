@@ -4,6 +4,34 @@ import { Temperature } from './Temperature';
 import { util } from '@kit.ArkTS';
 import { Service } from '../viewmodel/Service';
 
+class WeatherDataSource implements IDataSource {
+  private items: Weather[] = [];
+  private listeners: Set<DataChangeListener> = new Set<DataChangeListener>();
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): Weather {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.add(listener);
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.delete(listener);
+  }
+
+  reload(items: Weather[]): void {
+    this.items = items;
+    this.listeners.forEach((listener: DataChangeListener) => {
+      listener.onDataReloaded();
+    });
+  }
+}
+
 @Entry
 @Component
 export struct Index {
@@ -11,10 +39,10 @@ export struct Index {
   private service: Service = Service.getInstance();
 
   private weatherList: Weather[] = [];
-  @State filteredWeatherList: Weather[] = [];
+  private filteredWeatherList: WeatherDataSource = new WeatherDataSource();
+  @State filteredCount: number = 0;
   @State searchText: string = '';
   @State unit: string = 'C';
-  @State favoriteIds: string[] = [];
   @State statusMessage: ResourceStr = $r('app.string.status_loading');
   @Provide('NavPathStack') pageStack: NavPathStack = new NavPathStack();
 
@@ -32,13 +60,12 @@ export struct Index {
 
     this.weatherList = await this.service.init(hostContext, mockList);
     this.unit = this.service.getUnit();
-    this.favoriteIds = this.service.getFavoriteIds();
     this.applyFilter();
   }
 
   onPageShow(): void {
     if (this.weatherList.length > 0) {
-      this.refreshFavoriteState();
+      this.applyFilter();
     }
   }
 
@@ -62,20 +89,16 @@ export struct Index {
       });
     }
 
-    this.filteredWeatherList = this.service.sortWeather(list, 'name');
+    this.filteredWeatherList.reload(this.service.sortWeather(list, 'name'));
+    this.filteredCount = this.filteredWeatherList.totalCount();
     this.statusMessage = this.searchText.trim().length > 0
-      ? $r('app.string.status_cities_found', this.filteredWeatherList.length)
+      ? $r('app.string.status_cities_found', this.filteredCount)
       : $r('app.string.status_tap_city');
-  }
-
-  private refreshFavoriteState(): void {
-    this.favoriteIds = this.service.getFavoriteIds();
-    this.applyFilter();
   }
 
   private async toggleFavorite(item: Weather): Promise<void> {
     await this.service.toggleFavorite(item.id);
-    this.refreshFavoriteState();
+    this.applyFilter();
   }
 
   private updateSearch(value: string): void {
@@ -154,13 +177,13 @@ export struct Index {
           .width('56%');
 
         List({ space: 5 }) {
-          if (this.filteredWeatherList.length > 0) {
-            ForEach(this.filteredWeatherList, (item: Weather) => {
+          if (this.filteredCount > 0) {
+            LazyForEach(this.filteredWeatherList, (item: Weather) => {
               ListItem() {
                 this.CityRow(item)
               }
               .width('100%')
-            }, (item: Weather) => item.id + this.favoriteIds.length.toString() + this.unit)
+            }, (item: Weather) => `${item.id}:${this.service.isFavorite(item.id)}:${this.unit}`)
           } else {
             ListItem() {
               Text($r('app.string.no_cities_found'))
